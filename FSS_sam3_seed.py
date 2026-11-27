@@ -520,7 +520,7 @@ def main():
     # 训练 A
     parser.add_argument("--epochs", type=int, default=1, help="每个 fold 训练 A 的 epoch 数")
     parser.add_argument("--episodes_per_epoch", type=int, default=200)
-    parser.add_argument("--lr_outer", type=float, default=1e-4, help="A 学习率")
+    parser.add_argument("--lr_outer", type=float, default=3e-4, help="A 学习率")
     parser.add_argument("--seed", type=int, default=42)
     # 保存
     parser.add_argument("--test_episodes", type=int, default=1000, help="每 fold 评测 episode 数")
@@ -537,6 +537,8 @@ def main():
                         help="保存各 fold A 权重的目录 (默认不保存)")
     parser.add_argument("--load_adapters", type=str, default=None,
                         help="加载已训好的 A 权重目录 (跳过训练, 文件名为 adapter_A_fold{fold}.pt)")
+    parser.add_argument("--vanilla", action="store_true",
+                        help="原生 SAM3 基线: 跳过 A 训练, 用零初始化适配器 (fc2=0 ⇒ A 恒等)")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -589,7 +591,9 @@ def main():
             print(f"  适配器参数量: A={adapter.num_params['A']}, B={adapter.num_params['B']}")
 
             # ---- 训练或加载 A ----
-            if args.load_adapters:
+            if args.vanilla:
+                print("  [vanilla] 跳过 A 训练: 零初始化 fc2 ⇒ BlockA 恒等 ⇒ 等价原生 SAM3")
+            elif args.load_adapters:
                 load_path = os.path.join(args.load_adapters, f"adapter_A_fold{fold}.pt")
                 if not os.path.exists(load_path):
                     print(f"  [跳过] 未找到 A 权重: {load_path}")
