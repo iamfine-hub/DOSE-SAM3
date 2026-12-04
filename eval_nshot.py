@@ -119,10 +119,31 @@ def forward(processor, image, class_name, delta=None, grad=False):
 
 
 def masks_of(state):
+    """(C, H, W) sigmoid probabilities of the grounding head's candidates."""
     probs = state.get("masks_logits", None)
     if probs is None or probs.numel() == 0:
         return None
-    return probs.squeeze(1)  # (C, 1, H, W) sigmoid probabilities
+    while probs.dim() > 3:          # (C, 1, 1, H, W) -> (C, H, W)
+        probs = probs.squeeze(1)
+    return probs
+
+
+def to_logit_space(p):
+    """The processor stores sigmoid probabilities; BCE-with-logits needs logits."""
+    if float(p.min()) >= 0.0 and float(p.max()) <= 1.0:
+        p = p.clamp(1e-6, 1.0 - 1e-6)
+        return torch.logit(p)
+    return p
+
+
+def per_query_loss(lg, gt):
+    """[Q,H,W] -> [Q]: per-candidate BCE + soft Dice (Eq. 4 of the paper)."""
+    bce = F.binary_cross_entropy_with_logits(
+        lg, gt.expand_as(lg), reduction="none").mean(dim=(1, 2))
+    p = torch.sigmoid(lg)
+    inter = (p * gt).sum(dim=(1, 2))
+    dice = 1.0 - (2.0 * inter + 1.0) / (p.sum(dim=(1, 2)) + gt.sum() + 1.0)
+    return bce + dice
 
 
 def best_support_iou(state, gt):
@@ -144,22 +165,15 @@ def best_support_iou(state, gt):
 
 
 def support_objective(processor, adapter, supports, class_name, cid, delta):
-    """(1/n) Σ_i min_c BCE(mask_c, GT_i), averaged over the valid pixels."""
+    """(1/n) Σ_i min_c [BCE + soft Dice](mask_c, GT_i) — Eq. (4), as in the paper."""
     losses = []
     for img, raw in supports:
         gt = torch.from_numpy((raw == cid) & (raw != 255)).to(delta.device).float()
-        valid = torch.from_numpy(raw != 255).to(delta.device).float()
         state = forward(processor, img, class_name, delta=delta, grad=True)
         probs = masks_of(state)
         if probs is None:
             continue
-        per_candidate = []
-        for c in range(probs.shape[0]):
-            ce = F.binary_cross_entropy(probs[c].clamp(1e-6, 1.0 - 1e-6),
-                                        gt.unsqueeze(0), reduction="none")
-            per_candidate.append((ce * valid.unsqueeze(0)).sum()
-                                 / valid.sum().clamp(min=1.0))
-        losses.append(torch.stack(per_candidate).min())
+        losses.append(per_query_loss(to_logit_space(probs), gt).min())
     if not losses:
         return None
     return torch.stack(losses).mean()
@@ -283,8 +297,9 @@ def main():
             support_paths = picked[:args.shots]
             qimg_path, qmask_path = picked[args.shots]
 
-            supports = [(Image.open(p).convert("RGB"), np.array(Image.open(p)))
-                        for p in support_paths]
+            supports = [(Image.open(sup_img).convert("RGB"),
+                         np.array(Image.open(sup_mask)))
+                        for sup_img, sup_mask in support_paths]
             qimg = Image.open(qimg_path).convert("RGB")
             gt, valid = load_mask(qmask_path, cid)
 

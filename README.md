@@ -2,7 +2,7 @@
 
 **Beyond Support Adaptation: A Light Text Adapter for Few-Shot Segmentation with SAM3**
 
-DOSE (Domain Offset Squeezed Embedding) is a lightweight text-side adapter for Few-Shot Segmentation (FSS) with SAM3. It applies a zero-initialized residual MLP to the text embeddings output by the SAM3 text encoder, enabling segmentation from class-name text prompts **without any support images or online fine-tuning**.
+DOSE (Dual-Offset Semantic Estimation) is a lightweight text-side adapter for Few-Shot Segmentation (FSS) with SAM3. It applies a zero-initialized residual MLP to the text embeddings output by the SAM3 text encoder, enabling segmentation from class-name text prompts **without any support images or online fine-tuning**.
 
 ## Method
 
@@ -25,7 +25,7 @@ in the network is updated:
 
 ```
 Z = A(T) + Δ,          Δ ∈ R^{32×256},   Δ ≡ 0 at initialisation
-L(Δ) = (1/n) Σ_i min_c CE( mask_c(T + Δ), M_i )
+L(Δ) = (1/n) Σ_i min_c [ BCE + soft Dice ]( mask_c(T + Δ), M_i )
 ```
 
 - `Δ` is fitted on the `n` support pairs (`n = 1` → 1-shot, `n = 5` → 5-shot), starting from `Δ = 0`.
